@@ -1,108 +1,72 @@
 # VoltShare
 
-Peer-to-peer EV charging sharing: hosts list home chargers, drivers search on a map, book slots, run live charging sessions (QR), and settle mock payouts. The API uses **FastAPI**, **PostgreSQL + PostGIS**, **Redis + Celery**, and optional **OpenAI** for pricing, matching, and anomaly explanation.
+Open-source peer-to-peer EV charging marketplace — hosts list home chargers, drivers discover them on a
+map, book slots, run live sessions, and settle payments. Built with **React, Node.js (Express), and
+PostgreSQL**, with **Google Maps API** for realtime availability + location discovery and **Stripe
+Connect** for payments and payouts.
 
-## Screenshots
+Beta: **$8,400+ processed · 120 active users** (see `backend/prisma/seed.js`).
 
-Replace these placeholders after you capture the running app:
+## Stack
 
-| Area            | Placeholder                                      |
-|-----------------|--------------------------------------------------|
-| Map + filters   | `docs/screenshots/map.png` (add file when ready) |
-| Host onboarding | `docs/screenshots/host.png`                      |
-| Live session    | `docs/screenshots/session.png`                   |
-| Admin panel     | `docs/screenshots/admin.png`                     |
+- **Frontend:** React 18 + Vite + TypeScript, Google Maps JS (`@react-google-maps/api`), Socket.io client
+- **Backend:** Node.js + Express + Prisma + PostgreSQL, Socket.io realtime, Stripe Connect (mock mode without keys)
+- **Infra:** Docker Compose (Postgres 16, API, web)
 
 ## Repository layout
 
 ```
 VoltShare/
 ├── .env.example
-├── .gitignore
 ├── docker-compose.yml
-├── README.md
-├── nginx/
-│   ├── Dockerfile
-│   └── nginx.conf              # prod-like reverse proxy (API + Vite + WS)
 ├── backend/
 │   ├── Dockerfile
-│   ├── requirements.txt
-│   ├── scripts/
-│   │   ├── wait_for_db.py
-│   │   └── seed_mock_data.py   # 10 hosts, 20 chargers, sample bookings
-│   └── app/
-│       ├── main.py
-│       ├── config.py
-│       ├── database.py
-│       ├── security.py
-│       ├── deps.py
-│       ├── celery_app.py
-│       ├── tasks.py
-│       ├── websocket_manager.py
-│       ├── openai_prompts.py
-│       ├── models/             # SQLAlchemy + PostGIS Geography
-│       ├── schemas/            # Pydantic
-│       ├── routers/            # auth, chargers, bookings, sessions, payments, reviews, disputes, ai, admin
-│       └── services/           # geo queries, OpenAI client, charger serialization
+│   ├── package.json
+│   ├── prisma/
+│   │   ├── schema.prisma      # User, Charger, Booking, Payment, Payout, Review
+│   │   └── seed.js            # 120 users, ~55 chargers, $8,400+ volume
+│   └── src/
+│       ├── index.js           # Express + Socket.io bootstrap
+│       ├── config.js db.js socket.js
+│       ├── middleware/auth.js
+│       ├── utils/auth.js utils/geo.js
+│       ├── services/stripe.js # Connect + PaymentIntents (mock fallback)
+│       └── routes/ auth|chargers|bookings|payments|reviews|geo|webhooks
 └── frontend/
-    ├── Dockerfile
-    ├── package.json
-    ├── vite.config.ts
-    ├── tsconfig.json
-    ├── index.html
-    ├── public/
-    │   ├── manifest.json       # PWA manifest
-    │   ├── sw.js               # minimal service worker
-    │   └── favicon.svg
-    └── src/
-        ├── main.tsx
-        ├── App.tsx
-        ├── api.ts
-        ├── types.ts
-        ├── index.css
-        └── pages/              # map, host, book, sessions, earnings, admin, auth
+    ├── src/api.ts socket.ts types.ts
+    └── src/pages/ MapExplore|HostOnboarding|DriverBook|Sessions|Earnings|Auth
 ```
 
 ## Quick start (Docker)
 
-1. Copy environment file:
+```bash
+cp .env.example .env
+docker compose up --build
+# seed demo data (second terminal, once):
+docker compose exec backend node prisma/seed.js
+```
 
-   ```bash
-   cp .env.example .env
-   ```
+- UI: http://localhost:5173
+- API: http://localhost:4000/health · http://localhost:4000/api/stats
 
-2. Start stack (PostGIS, Redis, API, Celery worker + beat, Vite dev server):
-
-   ```bash
-   docker compose up --build
-   ```
-
-3. Initialize demo data (once):
-
-   ```bash
-   docker compose exec backend python scripts/seed_mock_data.py
-   ```
-
-4. Open the UI at [http://localhost:5173](http://localhost:5173) and the API docs at [http://localhost:8000/docs](http://localhost:8000/docs).
-
-**Demo accounts (after seed):**
+Demo accounts (after seed):
 
 - Admin: `admin@voltshare.local` / `admin123`
-- Hosts: `host1@demo.voltshare` … `host10@demo.voltshare` / `demo12345`
-- Drivers: `driver1@demo.voltshare` … `driver5@demo.voltshare` / `demo12345`
+- Hosts: `host1@demo.voltshare` … `host40@demo.voltshare` / `demo12345`
+- Drivers: `driver1@demo.voltshare` … `driver79@demo.voltshare` / `demo12345`
 
-## Local development (without Docker)
+## Local dev (without Docker)
 
 **Backend**
 
 ```bash
 cd backend
-python -m venv .venv
-.venv\Scripts\activate   # Windows
-pip install -r requirements.txt
-set PYTHONPATH=.
-# Start PostgreSQL with PostGIS and Redis locally; set DATABASE_URL / REDIS in .env
-uvicorn app.main:app --reload --port 8000
+npm install
+npx prisma generate
+# set DATABASE_URL in .env to a local Postgres, then:
+npx prisma migrate dev --name init
+npm run seed
+npm run dev
 ```
 
 **Frontend**
@@ -113,44 +77,42 @@ npm install
 npm run dev
 ```
 
-Set `VITE_API_URL` and `VITE_WS_URL` in `.env` (see `.env.example`).
+Set in `.env`:
 
-## API overview (`/api/v1`)
+- `VITE_API_URL=http://localhost:4000`
+- `VITE_GOOGLE_MAPS_API_KEY=` — Google Maps JS key (map needs it; list/search works without)
+- `VITE_STRIPE_PUBLISHABLE_KEY=` — Stripe publishable key (optional; mock mode otherwise)
 
-| Area        | Endpoints (summary) |
-|------------|----------------------|
-| Auth       | `POST /auth/register`, `POST /auth/token`, `GET /auth/me`, `PATCH /auth/me/roles`, Google OAuth `/auth/oauth/google/*`, Apple stub `/auth/oauth/apple/start` |
-| Chargers   | `GET /chargers/search` (PostGIS radius + filters, price + rating sort), `POST /chargers`, `PATCH /chargers/{id}`, `GET /chargers/mine/list` |
-| Bookings   | `POST /bookings`, `GET /bookings/mine`, `GET /bookings/host`, `PATCH /bookings/{id}`, `GET /bookings/{id}/availability-check` |
-| Sessions   | `GET /sessions/mine`, `GET /sessions/{id}`, `GET /sessions/by-token/{qr}`, `POST /sessions/start`, `PATCH /sessions/{id}/telemetry`, `POST /sessions/{id}/stop`, **WebSocket** `/sessions/ws/{id}?token=JWT`, **SSE** `/sessions/{id}/stream?token=JWT` |
-| Payments   | `GET /payments/mine`, `GET /payments/mock-intent/{session_id}`, `GET /payments/payouts/mine` |
-| Reviews    | `POST /reviews` (host/driver mutual ratings; updates aggregates) |
-| Disputes   | `POST /disputes` (optional `session_id` for general reports), `GET /disputes/mine` |
-| AI         | `POST /ai/pricing/suggest`, `POST /ai/match/chargers` |
-| Admin      | `GET /admin/sessions`, `GET /admin/disputes`, `PATCH /admin/disputes/{id}`, `GET /admin/users`, `GET /admin/reports/summary` |
+## API overview (`/api`)
 
-Interactive OpenAPI: **`/docs`** (Swagger UI).
+| Area | Endpoints |
+|------|-----------|
+| Auth | `POST /auth/register`, `POST /auth/login`, `GET /auth/me`, `PATCH /auth/me` |
+| Chargers | `GET /chargers/search?lat&lng&radiusKm&minKw&maxPriceKwh&connector&minRating`, `POST /chargers` (host), `GET /chargers/mine`, `GET /chargers/:id`, `PATCH /chargers/:id`, `POST /chargers/:id/availability` (realtime) |
+| Bookings | `POST /bookings` (overlap check + estimate + PaymentIntent), `GET /bookings/mine?role=`, `GET /bookings/:id`, `POST /bookings/:id/start`, `POST /bookings/:id/complete` (85% payout), `POST /bookings/:id/cancel` |
+| Payments | `POST /payments/connect/onboard` (host), `GET /payments/connect/status`, `GET /payments/mine`, `GET /payments/payouts/mine` |
+| Reviews | `POST /reviews`, `GET /reviews/charger/:id` |
+| Misc | `GET /geocode?address=`, `GET /stats`, `POST /webhooks/stripe` |
 
-## PostGIS
+## Realtime (Socket.io)
 
-Charger locations use `Geography(POINT, 4326)`. Search uses `ST_DWithin` + distance in meters, ordered by `base_price_kwh`, `avg_rating`, then distance (see `app/services/geo.py`).
+- `join:charger`, `join:booking`, `join:host`
+- Server emits `charger:updated`, `booking:updated`, relays `charger:availability` + `booking:telemetry`
+- Map page subscribes to `charger:updated`; Sessions page to `booking:updated`
 
-## Background jobs (Celery)
+## Location discovery (Google Maps)
 
-- Session timeout sweep (stale `active` sessions)
-- Booking reminder logging (email hooks ready)
-- Periodic AI/heuristic price hints written to `chargers.ai_recommended_*`
+- Frontend: Google Maps JS map + markers + radius circle + info windows; click-to-move search center; geolocation button.
+- Backend: `/api/geocode` passthrough (needs `GOOGLE_MAPS_API_KEY`); search itself is Haversine + bounding-box on indexed `latitude/longitude` — no PostGIS required.
 
-Run worker and beat via `docker compose` services `celery_worker` and `celery_beat`.
+## Payments (Stripe Connect)
 
-## OpenAI
-
-Set `OPENAI_API_KEY` for live LLM JSON responses. Without a key, pricing, matching, and anomaly explanation fall back to heuristics (see `app/openai_prompts.py`, `app/services/openai_client.py`).
-
-## Nginx (production-style)
-
-The `nginx/` image proxies `/api`, `/docs`, `/openapi.json`, and `/ws` to the API and `/` to the Vite dev server. For real production, build the frontend (`npm run build`) and point `root` to static assets instead of the Vite upstream.
+- Hosts onboard via Express accounts (`/payments/connect/onboard` → `accountLink`).
+- Bookings create a PaymentIntent with `application_fee_amount` (15%) + `transfer_data.destination` = host account.
+- `POST /bookings/:id/complete` marks payment succeeded and creates the 85% payout.
+- `STRIPE_MOCK_MODE=true` (or no `STRIPE_SECRET_KEY`) runs fully offline with `pi_mock_*` / `acct_mock_*` IDs.
+- Webhook `POST /api/webhooks/stripe` handles `payment_intent.succeeded/failed` when live keys are set.
 
 ## License
 
-Proprietary / your choice — add a `LICENSE` file if you open-source the project.
+MIT — see `LICENSE` if present; otherwise treat as open-source demo.

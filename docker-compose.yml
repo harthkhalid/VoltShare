@@ -1,6 +1,6 @@
 services:
   db:
-    image: postgis/postgis:16-3.4
+    image: postgres:16-alpine
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-voltshare}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-voltshare_dev_secret}
@@ -15,16 +15,6 @@ services:
       timeout: 5s
       retries: 10
 
-  redis:
-    image: redis:7-alpine
-    ports:
-      - "6379:6379"
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-
   backend:
     build:
       context: ./backend
@@ -32,57 +22,19 @@ services:
     env_file:
       - .env
     environment:
-      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://voltshare:voltshare_dev_secret@db:5432/voltshare}
-      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
-      CELERY_BROKER_URL: ${CELERY_BROKER_URL:-redis://redis:6379/0}
-      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:-redis://redis:6379/0}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://voltshare:voltshare_dev_secret@db:5432/voltshare}
+      PORT: 4000
     ports:
-      - "8000:8000"
+      - "4000:4000"
     volumes:
       - ./backend:/app
+      - /app/node_modules
     depends_on:
       db:
-        condition: service_healthy
-      redis:
         condition: service_healthy
     command: >
-      sh -c "python scripts/wait_for_db.py &&
-             uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
-
-  celery_worker:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    env_file:
-      - .env
-    environment:
-      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://voltshare:voltshare_dev_secret@db:5432/voltshare}
-      CELERY_BROKER_URL: ${CELERY_BROKER_URL:-redis://redis:6379/0}
-      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:-redis://redis:6379/0}
-    volumes:
-      - ./backend:/app
-    depends_on:
-      db:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    command: celery -A app.celery_app worker --loglevel=info
-
-  celery_beat:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    env_file:
-      - .env
-    environment:
-      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://voltshare:voltshare_dev_secret@db:5432/voltshare}
-      CELERY_BROKER_URL: ${CELERY_BROKER_URL:-redis://redis:6379/0}
-      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:-redis://redis:6379/0}
-    volumes:
-      - ./backend:/app
-    depends_on:
-      - celery_worker
-    command: celery -A app.celery_app beat --loglevel=info
+      sh -c "npx prisma migrate deploy || npx prisma db push;
+             node src/index.js"
 
   frontend:
     build:
@@ -91,8 +43,9 @@ services:
     env_file:
       - .env
     environment:
-      VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
-      VITE_WS_URL: ${VITE_WS_URL:-ws://localhost:8000}
+      VITE_API_URL: ${VITE_API_URL:-http://localhost:4000}
+      VITE_GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
+      VITE_STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY:-}
     ports:
       - "5173:5173"
     volumes:

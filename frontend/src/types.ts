@@ -1,57 +1,76 @@
 export type Charger = {
   id: number;
-  host_id: number;
+  hostId: number;
   name: string;
   description: string | null;
-  charger_type: string;
-  kw_speed: number;
-  connector_type: string;
+  chargerType: string;
+  kwSpeed: number;
+  connectorType: string;
   latitude: number;
   longitude: number;
-  address_line: string;
+  address: string;
   city: string;
   country: string;
-  base_price_kwh: number;
-  base_price_hour: number;
-  availability_schedule: Record<string, unknown> | null;
-  live_status: string;
-  is_active: boolean;
-  avg_rating: number | null;
-  rating_count: number;
-  ai_recommended_kwh?: number | null;
-  ai_recommended_hour?: number | null;
-  distance_m?: number | null;
+  priceKwh: number;
+  priceHour: number;
+  liveStatus: 'available' | 'busy' | 'offline';
+  isActive: boolean;
+  avgRating: number | null;
+  ratingCount: number;
+  distanceKm?: number | null;
+  occupiedNow?: boolean;
+  host?: { id: number; fullName: string };
 };
 
 export type User = {
   id: number;
   email: string;
-  full_name: string;
-  is_host: boolean;
-  is_driver: boolean;
-  driver_avg_rating?: number | null;
-  driver_rating_count?: number;
+  fullName: string;
+  isHost: boolean;
+  isDriver: boolean;
+  isAdmin: boolean;
+  stripeAccountId: string | null;
 };
 
 export type Booking = {
   id: number;
-  charger_id: number;
-  driver_id: number;
-  start_time: string;
-  end_time: string;
-  status: string;
-  created_at: string;
+  chargerId: number;
+  driverId: number;
+  startTime: string;
+  endTime: string;
+  status: 'pending' | 'confirmed' | 'active' | 'completed' | 'cancelled';
+  totalKwh?: number | null;
+  totalCostCents?: number | null;
+  createdAt: string;
+  charger?: Charger;
+  payment?: Payment | null;
+  payout?: Payout | null;
 };
 
-export type Session = {
+export type Payment = {
   id: number;
-  booking_id: number;
-  qr_token: string;
+  bookingId: number;
+  amountCents: number;
+  currency: string;
   status: string;
-  energy_kwh: number;
-  cost_accrued: number;
-  started_at: string | null;
-  ended_at: string | null;
-  anomaly_flags: string[] | null;
-  updated_at: string;
+  stripePaymentIntentId: string | null;
+  booking?: Booking;
+};
+
+export type Payout = {
+  id: number;
+  bookingId: number | null;
+  amountCents: number;
+  currency: string;
+  status: string;
+  createdAt: string;
+  booking?: Booking | null;
+};
+
+export type Stats = {
+  activeUsers: number;
+  chargers: number;
+  bookings: number;
+  volumeCents: number;
+  volumeDollars: number;
 };

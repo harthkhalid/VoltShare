@@ -1,0 +1,164 @@
+// VoltShare — Prisma schema (lean beta MVP)
+// Stack: PostgreSQL + Express + React + Google Maps + Stripe Connect
+// No PostGIS required: lat/lng indexed floats + Haversine in SQL/JS.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum ChargerLiveStatus {
+  available
+  busy
+  offline
+}
+
+enum BookingStatus {
+  pending
+  confirmed
+  active
+  completed
+  cancelled
+}
+
+enum PaymentStatus {
+  requires_payment
+  succeeded
+  failed
+  refunded
+}
+
+enum PayoutStatus {
+  pending
+  paid
+  failed
+}
+
+model User {
+  id               Int      @id @default(autoincrement())
+  email            String   @unique
+  passwordHash     String
+  fullName         String   @default("")
+  isHost           Boolean  @default(false)
+  isDriver         Boolean  @default(true)
+  isAdmin          Boolean  @default(false)
+  stripeAccountId  String?  @unique
+  stripeCustomerId String?
+  driverAvgRating  Float?
+  driverRatingCount Int     @default(0)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  hostChargers   Charger[]  @relation("HostChargers")
+  driverBookings Booking[]  @relation("DriverBookings")
+  payments       Payment[]  @relation("DriverPayments")
+  payouts        Payout[]   @relation("HostPayouts")
+  reviewsWritten Review[]   @relation("ReviewsWritten")
+
+  @@index([email])
+}
+
+model Charger {
+  id            Int               @id @default(autoincrement())
+  hostId        Int
+  host          User              @relation("HostChargers", fields: [hostId], references: [id], onDelete: Cascade)
+  name          String
+  description   String?           @default("")
+  chargerType   String            @default("level2")
+  kwSpeed       Float
+  connectorType String            @default("J1772")
+  latitude      Float
+  longitude     Float
+  address       String            @default("")
+  city          String            @default("")
+  country       String            @default("USA")
+  priceKwh      Float
+  priceHour     Float             @default(0)
+  liveStatus    ChargerLiveStatus @default(available)
+  isActive      Boolean           @default(true)
+  avgRating     Float?
+  ratingCount   Int               @default(0)
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  bookings Booking[]
+  reviews  Review[]
+
+  @@index([hostId])
+  @@index([latitude, longitude])
+  @@index([isActive, liveStatus])
+}
+
+model Booking {
+  id         Int           @id @default(autoincrement())
+  chargerId  Int
+  charger    Charger       @relation(fields: [chargerId], references: [id], onDelete: Cascade)
+  driverId   Int
+  driver     User          @relation("DriverBookings", fields: [driverId], references: [id], onDelete: Cascade)
+  startTime  DateTime
+  endTime    DateTime
+  status     BookingStatus @default(confirmed)
+  totalKwh   Float?        
+  totalCostCents Int?
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+
+  payment Payment?
+  payout  Payout?
+  review  Review?
+
+  @@index([chargerId, startTime, endTime])
+  @@index([driverId])
+  @@index([status])
+}
+
+model Payment {
+  id                   Int           @id @default(autoincrement())
+  bookingId            Int           @unique
+  booking              Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  driverId             Int
+  driver               User          @relation("DriverPayments", fields: [driverId], references: [id], onDelete: Cascade)
+  amountCents          Int
+  currency             String        @default("usd")
+  stripePaymentIntentId String?      @unique
+  status               PaymentStatus @default(requires_payment)
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+
+  @@index([driverId])
+}
+
+model Payout {
+  id               Int          @id @default(autoincrement())
+  hostId           Int
+  host             User         @relation("HostPayouts", fields: [hostId], references: [id], onDelete: Cascade)
+  bookingId        Int?         @unique
+  booking          Booking?     @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  amountCents      Int
+  currency         String       @default("usd")
+  stripeTransferId String?
+  status           PayoutStatus @default(pending)
+  createdAt        DateTime     @default(now())
+
+  @@index([hostId])
+}
+
+model Review {
+  id        Int      @id @default(autoincrement())
+  bookingId Int      @unique
+  booking   Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  chargerId Int
+  charger   Charger  @relation(fields: [chargerId], references: [id], onDelete: Cascade)
+  authorId  Int
+  author    User     @relation("ReviewsWritten", fields: [authorId], references: [id], onDelete: Cascade)
+  rating    Int
+  comment   String?  @default("")
+  createdAt DateTime @default(now())
+
+  @@index([chargerId])
+  @@index([authorId])
+}

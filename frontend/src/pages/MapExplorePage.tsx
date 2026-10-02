@@ -1,131 +1,190 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { MapContainer, Marker, Popup, TileLayer, useMap } from "react-leaflet";
-import L from "leaflet";
-import markerIcon from "leaflet/dist/images/marker-icon.png";
-import markerShadow from "leaflet/dist/images/marker-shadow.png";
-import { searchChargers } from "../api";
-import type { Charger } from "../types";
+import { useEffect, useMemo, useState } from "react";
+import { CircleF, GoogleMap, InfoWindowF, MarkerF, useJsApiLoader } from "@react-google-maps/api";
+import { fetchStats, searchChargers } from "../api";
+import { getSocket } from "../socket";
+import type { Charger, Stats } from "../types";
 
-const DefaultIcon = L.icon({
-  iconUrl: markerIcon,
-  shadowUrl: markerShadow,
-  iconSize: [25, 41],
-  iconAnchor: [12, 41],
-});
-L.Marker.prototype.options.icon = DefaultIcon;
-
-function Locate({ onCenter }: { onCenter: (lat: number, lon: number) => void }) {
-  const map = useMap();
-  useEffect(() => {
-    map.locate().on("locationfound", (e) => {
-      map.flyTo(e.latlng, 13);
-      onCenter(e.latlng.lat, e.latlng.lng);
-    });
-  }, [map, onCenter]);
-  return null;
-}
+const AUSTIN = { lat: 30.2672, lng: -97.7431 };
+const KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined;
 
 export default function MapExplorePage() {
-  const [center, setCenter] = useState<[number, number]>([30.2672, -97.7431]);
-  const [radius, setRadius] = useState(12);
-  const [minKw, setMinKw] = useState<number | "">("");
-  const [maxPrice, setMaxPrice] = useState<number | "">("");
+  const { isLoaded, loadError } = useJsApiLoader({
+    googleMapsApiKey: KEY ?? "",
+    libraries: useMemo(() => ["places"] as ("places")[], []),
+  });
+  const [center, setCenter] = useState(AUSTIN);
+  const [radiusKm, setRadiusKm] = useState(12);
+  const [minKw, setMinKw] = useState(0);
+  const [maxPrice, setMaxPrice] = useState(0);
   const [connector, setConnector] = useState("");
-  const [minRating, setMinRating] = useState<number | "">("");
   const [chargers, setChargers] = useState<Charger[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [selected, setSelected] = useState<Charger | null>(null);
+  const [stats, setStats] = useState<Stats | null>(null);
+  const [error, setError] = useState("");
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  async function runSearch(lat = center.lat, lng = center.lng) {
+    setError("");
     try {
-      const data = await searchChargers({
-        latitude: center[0],
-        longitude: center[1],
-        radius_km: radius,
-        min_kw: minKw === "" ? undefined : minKw,
-        max_price_kwh: maxPrice === "" ? undefined : maxPrice,
-        connector_type: connector || undefined,
-        min_rating: minRating === "" ? undefined : minRating,
+      const res = await searchChargers({
+        lat, lng, radiusKm,
+        ...(minKw ? { minKw } : {}),
+        ...(maxPrice ? { maxPriceKwh: maxPrice } : {}),
+        ...(connector ? { connector } : {}),
       });
-      setChargers(data);
+      setChargers(res.chargers);
     } catch (e: unknown) {
-      setError("Could not load chargers. Is the API running?");
-      setChargers([]);
-    } finally {
-      setLoading(false);
+      setError(e instanceof Error ? e.message : "Search failed");
     }
-  }, [center, radius, minKw, maxPrice, connector, minRating]);
+  }
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    fetchStats().then(setStats).catch(() => {});
+    runSearch();
+    const s = getSocket();
+    const onUpdate = (c: Charger) => {
+      setChargers((prev) => {
+        const i = prev.findIndex((x) => x.id === c.id);
+        if (i === -1) return prev;
+        const next = [...prev];
+        next[i] = { ...next[i], liveStatus: c.liveStatus };
+        return next;
+      });
+    };
+    s.on("charger:updated", onUpdate);
+    return () => { s.off("charger:updated", onUpdate); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  const onCenter = useMemo(
-    () => (lat: number, lon: number) => setCenter([lat, lon]),
-    []
-  );
-
-  const mapsHref = (c: Charger) =>
-    `https://www.google.com/maps/dir/?api=1&destination=${c.latitude},${c.longitude}`;
+  function useMyLocation() {
+    if (!navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition((pos) => {
+      const lat = pos.coords.latitude;
+      const lng = pos.coords.longitude;
+      setCenter({ lat, lng });
+      runSearch(lat, lng);
+    });
+  }
 
   return (
     <div className="page">
-      <h1 style={{ marginTop: 0 }}>Nearby chargers</h1>
-      <p style={{ color: "#94a3b8", maxWidth: "62ch" }}>
-        PostGIS-backed search within a radius, sorted by price and rating. Allow location when
-        prompted to center the map on you.
+      <h1>Find a charger</h1>
+      <p style={{ color: "#94a3b8" }}>
+        Real-time availability + location discovery via Google Maps.{" "}
+        {stats && (
+          <span>
+            Beta: <b style={{ color: "#f8fafc" }}>${stats.volumeDollars.toLocaleString()}+</b> processed ·{" "}
+            <b style={{ color: "#f8fafc" }}>{stats.activeUsers}</b> users ·{" "}
+            <b style={{ color: "#f8fafc" }}>{stats.chargers}</b> chargers
+          </span>
+        )}
       </p>
-      <div className="card" style={{ display: "grid", gap: "0.75rem", gridTemplateColumns: "repeat(auto-fit,minmax(140px,1fr))" }}>
-        <div className="field">
+
+      <div className="card" style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", alignItems: "end" }}>
+        <div className="field" style={{ minWidth: 120 }}>
           <label>Radius (km)</label>
-          <input type="number" value={radius} onChange={(e) => setRadius(Number(e.target.value))} />
+          <input type="number" value={radiusKm} min={1} max={100} onChange={(e) => setRadiusKm(Number(e.target.value))} />
         </div>
-        <div className="field">
+        <div className="field" style={{ minWidth: 120 }}>
           <label>Min kW</label>
-          <input type="number" value={minKw} onChange={(e) => setMinKw(e.target.value === "" ? "" : Number(e.target.value))} />
+          <input type="number" value={minKw} min={0} onChange={(e) => setMinKw(Number(e.target.value))} />
         </div>
-        <div className="field">
-          <label>Max $/kWh</label>
-          <input type="number" step="0.01" value={maxPrice} onChange={(e) => setMaxPrice(e.target.value === "" ? "" : Number(e.target.value))} />
+        <div className="field" style={{ minWidth: 140 }}>
+          <label>Max $/kWh (0 = any)</label>
+          <input type="number" step="0.01" value={maxPrice} min={0} onChange={(e) => setMaxPrice(Number(e.target.value))} />
         </div>
-        <div className="field">
+        <div className="field" style={{ minWidth: 140 }}>
           <label>Connector</label>
-          <input value={connector} onChange={(e) => setConnector(e.target.value)} placeholder="Type 2" />
+          <select value={connector} onChange={(e) => setConnector(e.target.value)}>
+            <option value="">Any</option>
+            <option>J1772</option>
+            <option>CCS</option>
+            <option>NACS</option>
+            <option>Tesla</option>
+            <option>Type2</option>
+            <option>CHAdeMO</option>
+          </select>
         </div>
-        <div className="field">
-          <label>Min rating</label>
-          <input type="number" step="0.1" value={minRating} onChange={(e) => setMinRating(e.target.value === "" ? "" : Number(e.target.value))} />
-        </div>
-        <div style={{ display: "flex", alignItems: "flex-end" }}>
-          <button type="button" className="btn" onClick={() => void load()} disabled={loading}>
-            {loading ? "Loading…" : "Refresh"}
-          </button>
-        </div>
+        <button className="btn" onClick={() => runSearch()}>Search</button>
+        <button className="btn secondary" onClick={useMyLocation}>Use my location</button>
       </div>
-      {error && <p style={{ color: "#fca5a5" }}>{error}</p>}
-      <div className="map-wrap">
-        <MapContainer center={center} zoom={12} style={{ height: "100%", width: "100%" }}>
-          <TileLayer url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png" attribution="&copy; OpenStreetMap &copy; CARTO" />
-          <Locate onCenter={onCenter} />
-          {chargers.map((c) => (
-            <Marker key={c.id} position={[c.latitude, c.longitude]}>
-              <Popup>
-                <strong>{c.name}</strong>
-                <div>
-                  {c.kw_speed} kW · {c.connector_type}
+
+      {error && <div className="card">Search error: {error}</div>}
+      {!KEY && (
+        <div className="card">
+          Set <code>VITE_GOOGLE_MAPS_API_KEY</code> in <code>.env</code> to enable the live map.
+          Charger list still works below.
+        </div>
+      )}
+      {loadError && <div className="card">Google Maps failed to load — check API key.</div>}
+
+      {KEY && isLoaded && (
+        <div className="map-wrap">
+          <GoogleMap
+            mapContainerStyle={{ width: "100%", height: "100%" }}
+            center={center}
+            zoom={12}
+            onClick={(e) => {
+              if (e.latLng) {
+                const lat = e.latLng.lat();
+                const lng = e.latLng.lng();
+                setCenter({ lat, lng });
+              }
+            }}
+            options={{ mapTypeControl: false, streetViewControl: false }}
+          >
+            <CircleF center={center} radius={radiusKm * 1000} options={{ fillOpacity: 0.06, strokeOpacity: 0.4 }} />
+            {chargers.map((c) => (
+              <MarkerF
+                key={c.id}
+                position={{ lat: c.latitude, lng: c.longitude }}
+                onClick={() => setSelected(c)}
+                icon={
+                  c.liveStatus === "available" && !c.occupiedNow
+                    ? undefined
+                    : {
+                        path: google.maps.SymbolPath.CIRCLE,
+                        scale: 9,
+                        fillColor: c.liveStatus === "offline" ? "#ef4444" : "#f59e0b",
+                        fillOpacity: 1,
+                        strokeWeight: 2,
+                        strokeColor: "#fff",
+                      }
+                }
+              />
+            ))}
+            {selected && (
+              <InfoWindowF position={{ lat: selected.latitude, lng: selected.longitude }} onCloseClick={() => setSelected(null)}>
+                <div style={{ color: "#0f172a", minWidth: 220 }}>
+                  <b>{selected.name}</b>
+                  <div>{selected.kwSpeed} kW · {selected.connectorType} · ${selected.priceKwh}/kWh</div>
+                  <div>{selected.address} {selected.city}</div>
+                  <div>Status: {selected.occupiedNow ? "occupied (booked now)" : selected.liveStatus} · ★ {selected.avgRating ?? "new"}</div>
+                  <a href={`/book?charger=${selected.id}`}>Book this charger →</a>
                 </div>
-                <div>${c.base_price_kwh.toFixed(2)}/kWh</div>
-                {c.avg_rating != null && <div>★ {c.avg_rating.toFixed(1)}</div>}
-                {c.distance_m != null && <div>{(c.distance_m / 1000).toFixed(2)} km</div>}
-                <a href={mapsHref(c)} target="_blank" rel="noreferrer">
-                  Navigate
-                </a>
-              </Popup>
-            </Marker>
-          ))}
-        </MapContainer>
+              </InfoWindowF>
+            )}
+          </GoogleMap>
+        </div>
+      )}
+
+      <h2 style={{ marginTop: "1.5rem" }}>{chargers.length} chargers within {radiusKm} km</h2>
+      <div className="charger-list">
+        {chargers.map((c) => (
+          <div key={c.id} className="card">
+            <b>{c.name}</b>
+            <div style={{ color: "#94a3b8", fontSize: "0.9rem" }}>
+              {c.kwSpeed} kW · {c.connectorType} · ${c.priceKwh}/kWh · {c.distanceKm?.toFixed(1)} km
+            </div>
+            <div style={{ fontSize: "0.9rem" }}>{c.address} {c.city}</div>
+            <div style={{ margin: "0.4rem 0" }}>
+              <span className={`badge ${c.liveStatus === "available" && !c.occupiedNow ? "green" : c.liveStatus === "offline" ? "red" : "yellow"}`}>
+                {c.occupiedNow ? "occupied now" : c.liveStatus}
+              </span>{" "}
+              <span style={{ fontSize: "0.85rem" }}>★ {c.avgRating ?? "new"} ({c.ratingCount})</span>
+            </div>
+            <a className="btn" href={`/book?charger=${c.id}`}>Book</a>
+          </div>
+        ))}
       </div>
     </div>
   );

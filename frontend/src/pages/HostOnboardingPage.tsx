@@ -1,106 +1,94 @@
-import { useState } from "react";
-import { createCharger, suggestPricing } from "../api";
+import { useEffect, useState } from "react";
+import { createCharger, myChargers, setAvailability } from "../api";
+import type { Charger } from "../types";
 
 export default function HostOnboardingPage() {
-  const [name, setName] = useState("Home wallbox");
-  const [kw, setKw] = useState(11);
-  const [connector, setConnector] = useState("Type 2");
-  const [lat, setLat] = useState(30.2672);
-  const [lon, setLon] = useState(-97.7431);
-  const [priceKwh, setPriceKwh] = useState(0.29);
-  const [priceHr, setPriceHr] = useState(4.5);
-  const [ai, setAi] = useState<Record<string, unknown> | null>(null);
-  const [chargerId, setChargerId] = useState<number | null>(null);
-  const [msg, setMsg] = useState<string | null>(null);
+  const [form, setForm] = useState({
+    name: "",
+    kwSpeed: 11.5,
+    priceKwh: 0.32,
+    priceHour: 0,
+    latitude: 30.2672,
+    longitude: -97.7431,
+    address: "",
+    city: "Austin",
+    connectorType: "J1772",
+    chargerType: "level2",
+    description: "",
+  });
+  const [mine, setMine] = useState<Charger[]>([]);
+  const [msg, setMsg] = useState("");
+
+  function set(k: string, v: string | number) {
+    setForm((f) => ({ ...f, [k]: v }));
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    setMsg(null);
+    setMsg("");
     try {
-      const c = await createCharger({
-        name,
-        charger_type: "wallbox",
-        kw_speed: kw,
-        connector_type: connector,
-        latitude: lat,
-        longitude: lon,
-        address_line: "123 Demo Lane",
-        city: "Austin",
-        country: "US",
-        base_price_kwh: priceKwh,
-        base_price_hour: priceHr,
-        availability_schedule: { weekdays: [{ start: "07:00", end: "22:00" }] },
-      });
-      setChargerId(c.id);
-      setMsg(`Charger #${c.id} created.`);
-    } catch {
-      setMsg("Failed — log in as a host-capable user.");
+      const c = await createCharger(form);
+      setMsg(`Listed: ${c.name} (#${c.id}) — live on the map now.`);
+      loadMine();
+    } catch (err: unknown) {
+      setMsg(err instanceof Error ? err.message : "Create failed — are you logged in as a host?");
     }
   }
 
-  async function runAi() {
-    if (!chargerId) {
-      setMsg("Create a charger first to attach AI pricing.");
-      return;
-    }
+  async function loadMine() {
     try {
-      const out = await suggestPricing(chargerId);
-      setAi(out.recommendation);
-      setMsg(`AI source: ${out.source}`);
+      setMine(await myChargers());
     } catch {
-      setMsg("AI pricing request failed.");
+      setMine([]);
     }
   }
+
+  useEffect(() => { loadMine(); }, []);
 
   return (
-    <div className="page" style={{ maxWidth: 640 }}>
+    <div className="page">
       <h1>Host onboarding</h1>
       <p style={{ color: "#94a3b8" }}>
-        Register your charger, set base kWh/hour pricing, and optionally ask the API for dynamic
-        pricing hints (OpenAI when configured; heuristic fallback otherwise).
+        List your home charger. Tip: pick the pin on the Map page, copy lat/lng here — or paste from Google Maps.
       </p>
-      {msg && <p style={{ color: "#a5f3fc" }}>{msg}</p>}
       <form className="card" onSubmit={submit}>
-        <div className="field">
-          <label>Name</label>
-          <input value={name} onChange={(e) => setName(e.target.value)} />
+        <div className="grid2">
+          <div className="field"><label>Name</label><input value={form.name} onChange={(e) => set("name", e.target.value)} required minLength={2} /></div>
+          <div className="field"><label>Connector</label>
+            <select value={form.connectorType} onChange={(e) => set("connectorType", e.target.value)}>
+              <option>J1772</option><option>CCS</option><option>NACS</option><option>Tesla</option><option>Type2</option><option>CHAdeMO</option>
+            </select>
+          </div>
+          <div className="field"><label>Speed (kW)</label><input type="number" step="0.1" value={form.kwSpeed} onChange={(e) => set("kwSpeed", Number(e.target.value))} /></div>
+          <div className="field"><label>Price $/kWh</label><input type="number" step="0.01" value={form.priceKwh} onChange={(e) => set("priceKwh", Number(e.target.value))} /></div>
+          <div className="field"><label>Latitude</label><input type="number" step="0.000001" value={form.latitude} onChange={(e) => set("latitude", Number(e.target.value))} /></div>
+          <div className="field"><label>Longitude</label><input type="number" step="0.000001" value={form.longitude} onChange={(e) => set("longitude", Number(e.target.value))} /></div>
+          <div className="field"><label>Address</label><input value={form.address} onChange={(e) => set("address", e.target.value)} placeholder="123 E 6th St" /></div>
+          <div className="field"><label>City</label><input value={form.city} onChange={(e) => set("city", e.target.value)} /></div>
         </div>
-        <div className="field">
-          <label>kW</label>
-          <input type="number" value={kw} onChange={(e) => setKw(Number(e.target.value))} />
-        </div>
-        <div className="field">
-          <label>Connector</label>
-          <input value={connector} onChange={(e) => setConnector(e.target.value)} />
-        </div>
-        <div className="field">
-          <label>Latitude</label>
-          <input type="number" step="0.0001" value={lat} onChange={(e) => setLat(Number(e.target.value))} />
-        </div>
-        <div className="field">
-          <label>Longitude</label>
-          <input type="number" step="0.0001" value={lon} onChange={(e) => setLon(Number(e.target.value))} />
-        </div>
-        <div className="field">
-          <label>Base $/kWh</label>
-          <input type="number" step="0.01" value={priceKwh} onChange={(e) => setPriceKwh(Number(e.target.value))} />
-        </div>
-        <div className="field">
-          <label>Base $/hour idle</label>
-          <input type="number" step="0.1" value={priceHr} onChange={(e) => setPriceHr(Number(e.target.value))} />
-        </div>
-        <button className="btn" type="submit">
-          Save charger
-        </button>
-        <button type="button" className="btn secondary" style={{ marginLeft: "0.5rem" }} onClick={() => void runAi()}>
-          AI pricing
-        </button>
+        <div className="field"><label>Description</label><textarea value={form.description} onChange={(e) => set("description", e.target.value)} rows={3} /></div>
+        <button className="btn" type="submit">List charger</button>
+        {msg && <p>{msg}</p>}
       </form>
-      {ai && (
-        <pre className="card" style={{ overflow: "auto" }}>
-          {JSON.stringify(ai, null, 2)}
-        </pre>
-      )}
+
+      <h2>My chargers</h2>
+      <button className="btn secondary" onClick={loadMine}>Refresh</button>
+      <div style={{ marginTop: "0.75rem" }} className="charger-list">
+        {mine.map((c) => (
+          <div key={c.id} className="card">
+            <b>{c.name}</b>
+            <div style={{ fontSize: "0.9rem", color: "#94a3b8" }}>{c.kwSpeed} kW · ${c.priceKwh}/kWh · {c.liveStatus}</div>
+            <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.5rem" }}>
+              {(["available", "busy", "offline"] as const).map((s) => (
+                <button key={s} className="btn secondary" disabled={c.liveStatus === s}
+                  onClick={async () => { await setAvailability(c.id, s); loadMine(); }}>
+                  {s}
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

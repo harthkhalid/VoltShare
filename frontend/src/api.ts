@@ -1,137 +1,138 @@
 import axios from "axios";
-import type { Booking, Charger, Session, User } from "./types";
+import type { Booking, Charger, Payout, Payment, Stats, User } from "./types";
 
-const API = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
-const PREFIX = "/api/v1";
+const API = import.meta.env.VITE_API_URL ?? "http://localhost:4000";
 
-export const api = axios.create({ baseURL: `${API}${PREFIX}` });
+export const api = axios.create({ baseURL: `${API}/api` });
 
 api.interceptors.request.use((config) => {
   const t = localStorage.getItem("voltshare_token");
-  if (t) {
-    config.headers.Authorization = `Bearer ${t}`;
-  }
+  if (t) config.headers.Authorization = `Bearer ${t}`;
   return config;
 });
 
-export async function login(email: string, password: string) {
-  const body = new URLSearchParams();
-  body.set("username", email);
-  body.set("password", password);
-  const { data } = await axios.post<{ access_token: string }>(
-    `${API}${PREFIX}/auth/token`,
-    body,
-    { headers: { "Content-Type": "application/x-www-form-urlencoded" } }
-  );
-  localStorage.setItem("voltshare_token", data.access_token);
-  return data.access_token;
+export function authToken() {
+  return localStorage.getItem("voltshare_token");
 }
 
-export async function register(payload: {
-  email: string;
-  password: string;
-  full_name: string;
-  is_host: boolean;
-  is_driver: boolean;
-}) {
-  await api.post<User>("/auth/register", payload);
+// Auth
+export async function login(email: string, password: string) {
+  const { data } = await api.post<{ token: string; user: User }>("/auth/login", { email, password });
+  localStorage.setItem("voltshare_token", data.token);
+  return data;
+}
+
+export async function register(payload: { email: string; password: string; fullName: string; isHost: boolean }) {
+  const { data } = await api.post<{ token: string; user: User }>("/auth/register", {
+    email: payload.email,
+    password: payload.password,
+    fullName: payload.fullName,
+    isHost: payload.isHost,
+  });
+  localStorage.setItem("voltshare_token", data.token);
+  return data;
 }
 
 export async function fetchMe(): Promise<User> {
-  const { data } = await api.get<User>("/auth/me");
+  const { data } = await api.get<{ user: User }>("/auth/me");
+  return data.user;
+}
+
+// Chargers + Google Maps discovery
+export type SearchParams = {
+  lat: number;
+  lng: number;
+  radiusKm?: number;
+  minKw?: number;
+  maxPriceKwh?: number;
+  connector?: string;
+  minRating?: number;
+};
+
+export async function searchChargers(p: SearchParams): Promise<{ chargers: Charger[]; count: number }> {
+  const params: Record<string, unknown> = { lat: p.lat, lng: p.lng };
+  if (p.radiusKm) params.radiusKm = p.radiusKm;
+  if (p.minKw) params.minKw = p.minKw;
+  if (p.maxPriceKwh) params.maxPriceKwh = p.maxPriceKwh;
+  if (p.connector) params.connector = p.connector;
+  if (p.minRating) params.minRating = p.minRating;
+  const { data } = await api.get("/chargers/search", { params });
   return data;
 }
 
-export async function searchChargers(params: {
-  latitude: number;
-  longitude: number;
-  radius_km?: number;
-  min_kw?: number;
-  max_price_kwh?: number;
-  connector_type?: string;
-  min_rating?: number;
-}): Promise<Charger[]> {
-  const { data } = await api.get<Charger[]>("/chargers/search", { params });
+export async function createCharger(payload: Record<string, unknown>): Promise<Charger> {
+  const { data } = await api.post<{ charger: Charger }>("/chargers", payload);
+  return data.charger;
+}
+
+export async function myChargers(): Promise<Charger[]> {
+  const { data } = await api.get<{ chargers: Charger[] }>("/chargers/mine");
+  return data.chargers;
+}
+
+export async function setAvailability(id: number, liveStatus: string): Promise<Charger> {
+  const { data } = await api.post<{ charger: Charger }>(`/chargers/${id}/availability`, { liveStatus });
+  return data.charger;
+}
+
+// Bookings (live sessions are booking status active/completed)
+export async function createBooking(payload: { chargerId: number; startTime: string; endTime: string }) {
+  const { data } = await api.post<{
+    booking: Booking;
+    estimate: { hours: number; kwh: number; amountCents: number };
+    payment: { id: number; clientSecret: string; mock: boolean; publishableKey: string };
+  }>("/bookings", payload);
   return data;
 }
 
-export async function createCharger(payload: Record<string, unknown>) {
-  const { data } = await api.post<Charger>("/chargers", payload);
+export async function myBookings(role: string = "all"): Promise<Booking[]> {
+  const { data } = await api.get<{ bookings: Booking[] }>("/bookings/mine", { params: { role } });
+  return data.bookings;
+}
+
+export async function startBooking(id: number): Promise<Booking> {
+  const { data } = await api.post<{ booking: Booking }>(`/bookings/${id}/start`);
+  return data.booking;
+}
+
+export async function completeBooking(id: number) {
+  const { data } = await api.post(`/bookings/${id}/complete`);
   return data;
 }
 
-export async function myChargers() {
-  const { data } = await api.get<Charger[]>("/chargers/mine/list");
-  return data;
+export async function cancelBooking(id: number): Promise<Booking> {
+  const { data } = await api.post<{ booking: Booking }>(`/bookings/${id}/cancel`);
+  return data.booking;
 }
 
-export async function createBooking(payload: {
-  charger_id: number;
-  start_time: string;
-  end_time: string;
-}) {
-  const { data } = await api.post<Booking>("/bookings", payload);
-  return data;
+// Stripe Connect
+export async function connectOnboard() {
+  const { data } = await api.post("/payments/connect/onboard");
+  return data as { mock: boolean; accountId: string; onboardingUrl: string; publishableKey: string };
 }
 
-export async function myBookings() {
-  const { data } = await api.get<Booking[]>("/bookings/mine");
-  return data;
+export async function connectStatus() {
+  const { data } = await api.get("/payments/connect/status");
+  return data as { mock: boolean; accountId: string | null; onboarded: boolean };
 }
 
-export async function mySessions() {
-  const { data } = await api.get<Session[]>("/sessions/mine");
-  return data;
+export async function myPayments(): Promise<Payment[]> {
+  const { data } = await api.get<{ payments: Payment[] }>("/payments/mine");
+  return data.payments;
 }
 
-export async function startSession(qr_token: string) {
-  const { data } = await api.post<Session>("/sessions/start", { qr_token });
-  return data;
-}
-
-export async function sessionTelemetry(
-  sessionId: number,
-  energy_kwh: number,
-  cost_accrued: number
-) {
-  const { data } = await api.patch<Session>(`/sessions/${sessionId}/telemetry`, {
-    energy_kwh,
-    cost_accrued,
-  });
-  return data;
-}
-
-export async function stopSession(sessionId: number) {
-  const { data } = await api.post<Session>(`/sessions/${sessionId}/stop`);
-  return data;
-}
-
-export async function suggestPricing(chargerId: number) {
-  const { data } = await api.post("/ai/pricing/suggest", {
-    charger_id: chargerId,
-    weather: "clear",
-    events: "none",
-  });
-  return data as { source: string; recommendation: Record<string, unknown> };
-}
-
-export async function payoutsMine() {
+export async function myPayouts(): Promise<{ payouts: Payout[]; totalCents: number; totalDollars: number }> {
   const { data } = await api.get("/payments/payouts/mine");
   return data;
 }
 
-export async function adminSessions() {
-  const { data } = await api.get<Session[]>("/admin/sessions");
+// Reviews + stats
+export async function postReview(bookingId: number, rating: number, comment: string) {
+  const { data } = await api.post("/reviews", { bookingId, rating, comment });
   return data;
 }
 
-export async function adminDisputes() {
-  const { data } = await api.get("/admin/disputes");
+export async function fetchStats(): Promise<Stats> {
+  const { data } = await api.get<Stats>("/stats");
   return data;
-}
-
-export function wsSessionUrl(sessionId: number): string {
-  const base = import.meta.env.VITE_WS_URL ?? "ws://localhost:8000";
-  const token = localStorage.getItem("voltshare_token") ?? "";
-  return `${base}${PREFIX}/sessions/ws/${sessionId}?token=${encodeURIComponent(token)}`;
 }
